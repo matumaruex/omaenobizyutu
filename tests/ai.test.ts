@@ -19,6 +19,7 @@ import {
   unknownUsage,
   estimateCost,
 } from "../src/lib/usage/pricing";
+import * as catalogServer from "../src/lib/catalog/server";
 import { selectWithAI } from "../src/lib/ai/select";
 import { POST } from "../src/app/api/exhibition/route";
 const input = "嬉しいけれど不安もある";
@@ -107,7 +108,13 @@ afterEach(() => {
 });
 it("evaluates rotated candidates in exactly two calls without numeric fitting strength", async () => {
   const payloads: {
-    candidates?: { fitting: Record<string, unknown>[]; cautions: string[] }[];
+    candidates?: {
+      id: string;
+      visitorExplanation?: string;
+      meaning?: unknown;
+      fitting: Record<string, unknown>[];
+      cautions: string[];
+    }[];
   }[] = [];
   vi.stubGlobal(
     "fetch",
@@ -132,8 +139,44 @@ it("evaluates rotated candidates in exactly two calls without numeric fitting st
   expect(payloads[1].candidates!.every((a) => Array.isArray(a.cautions))).toBe(
     true,
   );
+  for (const candidate of payloads[1].candidates!) {
+    const artwork = seed.artworks.find((art) => art.id === candidate.id)!;
+    expect(candidate.visitorExplanation).toBe(
+      artwork.visitorExplanation.text.slice(0, 900),
+    );
+    expect(candidate.meaning).toBeUndefined();
+  }
   expect(output.selections).toHaveLength(8);
   expect(output.verification.search?.sampling?.seed).toBe("exhibition-1");
+});
+it("uses the displayed legacy material when a visitor explanation is missing", async () => {
+  vi.spyOn(catalogServer, "getCatalog").mockResolvedValueOnce({
+    ...seed,
+    artworks: seed.artworks.map((art) => ({
+      ...art,
+      visitorExplanation: undefined,
+    })),
+  });
+  let checked = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url, init) => {
+      const payload = JSON.parse(
+        JSON.parse(String(init.body)).messages.at(-1).content,
+      );
+      for (const candidate of payload.candidates ?? []) {
+        const work = seed.selection.find((art) => art.id === candidate.id)!;
+        expect(candidate.visitorExplanation).toBeUndefined();
+        expect(candidate.meaning.creation_context).toBe(
+          work.meaning.creation_context.slice(0, 240),
+        );
+        checked++;
+      }
+      return respondTo(init);
+    }),
+  );
+  await selectWithAI(input);
+  expect(checked).toBe(24);
 });
 describe("waiting for the complete selection response body", () => {
   // Exercise elapsed seconds instantly. Native fetch normally errors the body
