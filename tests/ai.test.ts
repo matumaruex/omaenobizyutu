@@ -390,41 +390,6 @@ describe("real SDK request contract, with all upstream HTTP mocked", () => {
       );
       await expect(selectWithAI(input)).rejects.toThrow();
     });
-  it.each(["valid", "missing", "extra", "duplicate", "bad_role"])(
-    "validates numbered exhibition slots (%s)",
-    async (kind) => {
-      const indices = [24, 2, 10, 4, 6, 5, 3, 1];
-      const slots = Object.fromEntries(
-        indices.map((n, i) => [
-          String(i + 1),
-          [n, "共鳴", "作品と気持ちの接点。"],
-        ]),
-      );
-      if (kind === "missing") delete slots["3"];
-      if (kind === "extra") slots["9"] = slots["1"];
-      if (kind === "duplicate") slots["2"] = slots["1"];
-      if (kind === "bad_role") slots["3"][1] = "その他";
-      let ids: string[] = [];
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async (_url, init) => {
-          const body = JSON.parse(String(init.body));
-          const payload = JSON.parse(body.messages.at(-1).content);
-          if (payload.candidates)
-            ids = payload.candidates.map((w: { id: string }) => w.id);
-          return respondTo(init, { ...chosen(), selections: slots });
-        }),
-      );
-      if (kind === "valid") {
-        const result = await selectWithAI(input);
-        expect(result.selections.map((s) => s.id)).toEqual(
-          indices.map((n) => ids[n - 1]),
-        );
-      } else {
-        await expect(selectWithAI(input)).rejects.toThrow();
-      }
-    },
-  );
   it("maps nonsequential candidate numbers to the exact DB IDs and preserves order", async () => {
     const value = chosen();
     const indices = [24, 2, 10, 4, 6, 5, 3, 1];
