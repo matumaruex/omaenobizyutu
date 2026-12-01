@@ -87,6 +87,8 @@ export async function selectWithAI(
     let sentAt: number | undefined;
     let httpStatus: number | undefined;
     let validating = false;
+    let finishReason: SelectionFailureDiagnostic["finishReason"];
+    let returnedWorkCount: number | undefined;
     const providerTimeout = AbortSignal.timeout(
       stage === "retrieval" ? 30000 : 60000,
     );
@@ -116,6 +118,13 @@ export async function selectWithAI(
         try {
           const raw = await response.clone().json();
           usage = readUsage(raw?.usage);
+          const finish = raw?.choices?.[0]?.finish_reason;
+          if (
+            finish === "stop" ||
+            finish === "length" ||
+            finish === "content_filter"
+          )
+            finishReason = finish;
         } catch {
           // Unknown is never assumed to be zero.
         }
@@ -133,8 +142,18 @@ export async function selectWithAI(
         system,
         prompt: JSON.stringify(payload),
       });
+      const output = result.output;
       validating = true;
-      return { value: validate(result.output), usage };
+      if (
+        stage === "selection" &&
+        output &&
+        typeof output === "object" &&
+        "selections" in output &&
+        Array.isArray(output.selections)
+      ) {
+        returnedWorkCount = output.selections.length;
+      }
+      return { value: validate(output), usage };
     } catch (error) {
       if (sentAt === undefined) throw error;
       const kind: SelectionFailureDiagnostic["kind"] = signal?.aborted
@@ -156,6 +175,8 @@ export async function selectWithAI(
                       : "network";
       throw new SelectionFailure({
         kind,
+        ...(finishReason && { finishReason }),
+        ...(returnedWorkCount !== undefined && { returnedWorkCount }),
         elapsedMs: Math.max(0, Date.now() - sentAt),
         ...(httpStatus !== undefined ? { httpStatus } : {}),
         ...(validating

@@ -532,6 +532,46 @@ describe("real SDK request contract, with all upstream HTTP mocked", () => {
         httpStatus: status,
       });
     });
+  it("records the count and stop reason for an incomplete exhibition", async () => {
+    const value = chosen();
+    value.selections.pop();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url, init) => respondTo(init, value)),
+    );
+    const body = await (await POST(request())).json();
+    expect(body.accounting.record.failure).toMatchObject({
+      kind: "invalid_selection",
+      validationIssue: "selection_count",
+      finishReason: "stop",
+      returnedWorkCount: 7,
+    });
+  });
+  it.each(["length", "private provider detail"])(
+    "stores only known finish reasons for truncated JSON (%s)",
+    async (finish) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url, init) => {
+          const payload = JSON.parse(
+            JSON.parse(String(init.body)).messages.at(-1).content,
+          );
+          if (payload.availableTags) return response(tagOutput());
+          const raw = await response().json();
+          raw.choices[0].finish_reason = finish;
+          raw.choices[0].message.content = '{"title":"private incomplete';
+          return Response.json(raw);
+        }),
+      );
+      const body = await (await POST(request())).json();
+      expect(body.accounting.record.failure.kind).toBe("invalid_response");
+      expect(body.accounting.record.failure.finishReason).toBe(
+        finish === "length" ? finish : undefined,
+      );
+      expect(body.accounting.record.failure.returnedWorkCount).toBeUndefined();
+      expect(JSON.stringify(body)).not.toContain("private");
+    },
+  );
   it("distinguishes an unreadable successful HTTP response from output validation", async () => {
     const mock = vi.fn(
       async () => new Response("private invalid response", { status: 200 }),

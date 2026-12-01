@@ -43,6 +43,8 @@ export type ValidationIssue =
   | "duplicate_ids"
   | "outside_candidates";
 export interface SelectionFailureDiagnostic {
+  finishReason?: "stop" | "length" | "content_filter";
+  returnedWorkCount?: number;
   validationIssue?: ValidationIssue;
   kind:
     | "timeout"
